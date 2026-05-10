@@ -1,0 +1,21 @@
+(defsystem "feng"
+  :version "0.0.1"
+  :author "Lihui Zhang"
+  :license "MIT"
+  :depends-on ("iterate" "serapeum" "alexandria")
+  :components ((:module "src"
+                :components
+                ((:file "main"))))
+  :description "A chess engine in Common Lisp"
+  :in-order-to ((test-op (test-op "feng/tests"))))
+
+(defsystem "feng/tests"
+  :author "Lihui Zhang"
+  :license "MIT"
+  :depends-on ("feng"
+               "rove")
+  :components ((:module "tests"
+                :components
+                ((:file "main"))))
+  :description "Test system for feng"
+  :perform (test-op (op c) (symbol-call :rove :run c)))
