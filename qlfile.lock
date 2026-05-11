@@ -14,3 +14,7 @@
  (:class qlot/source/ql:source-ql
   :initargs (:%version :latest)
   :version "ql-2024-10-12"))
+("monsoon" .
+ (:class qlot/source/github:source-github
+  :initargs (:repos "raynei86/monsoon" :ref nil :branch nil :tag nil)
+  :version "github-998d87bd18e1e76b618f847fdd9399b5912e29a1"))
