@@ -17,4 +17,4 @@
 ("monsoon" .
  (:class qlot/source/github:source-github
   :initargs (:repos "raynei86/monsoon" :ref nil :branch nil :tag nil)
-  :version "github-998d87bd18e1e76b618f847fdd9399b5912e29a1"))
+  :version "github-68c0bc89df81f2a4957f90c7d6c258f0c0425cde"))

@@ -1,5 +1,11 @@
 (uiop:define-package feng
-  (:use #:cl))
+  (:use #:cl #:iterate))
 (in-package #:feng)
 
-;; blah blah blah.
+(defclass feng-engine (monsoon:uci-engine) ())
+
+(defmethod monsoon:uci-engine-name ((engine feng-engine))
+  "Feng")
+
+(defmethod monsoon:uci-engine-author ((engine feng-engine))
+  "Lihui Zhang")
