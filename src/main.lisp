@@ -8,6 +8,7 @@
            #:negamax
              #:move-order-score
              #:order-moves
+             #:quiescence
            #:score-info
            #:evaluate
            #:evaluate-parts

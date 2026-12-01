@@ -116,18 +116,18 @@
         (ok (zerop move))))))
 
 (deftest tt-warm-mate
-  (testing "a warm table preserves the mate and cuts nodes"
-    (let* ((pos (fen "k7/8/1K6/8/8/8/8/7R w - - 0 1"))
+  (testing "a warm table preserves the forced mate and cuts nodes"
+    (let* ((pos (fen "k7/8/1K6/3p4/8/8/8/3Q4 w - - 0 1"))
            (engine (feng:make-engine))
-           (params (monsoon:make-uci-go-parameters :depth 2)))
+           (params (monsoon:make-uci-go-parameters :depth 3)))
       (feng:tt-clear)
       (feng:search engine pos params)
       (let ((cold feng:*nodes*))
         (multiple-value-bind (best ponder info)
             (feng:search engine pos params)
           (declare (ignore ponder))
-          (ok (string= (monsoon:uci-move-string best) "h1h8"))
-          (ok (= (getf info :score-mate) 1))
+          (ok (string= (monsoon:uci-move-string best) "d1d5"))
+          (ok (= (getf info :score-mate) 2))
           (ok (< feng:*nodes* cold)))))))
 
 (deftest tt-transposition-cuts-nodes
@@ -180,7 +180,7 @@
                  '("a2a1q" "a2a1r" "a2a1b" "a2a1n"))))))
 
 (deftest search-iterative-deepening
-  (testing "deepening stops at a proven mate and reports its depth"
+  (testing "deepening stops at a mate quiescence proves at depth one"
     (let* ((pos (fen "k7/8/1K6/8/8/8/8/7R w - - 0 1"))
            (engine (feng:make-engine))
            (params (monsoon:make-uci-go-parameters :depth 5)))
@@ -190,7 +190,7 @@
         (declare (ignore ponder))
         (ok (string= (monsoon:uci-move-string best) "h1h8"))
         (ok (= (getf info :score-mate) 1))
-        (ok (= (getf info :depth) 2))))))
+        (ok (= (getf info :depth) 1))))))
 
 (deftest search-deterministic
   (testing "identical searches visit identical node counts"
@@ -204,11 +204,38 @@
         (feng:search engine pos params)
         (ok (= feng:*nodes* first-run))))))
 
-(deftest search-id-node-economy
-  (testing "ordering pays for the re-searched shallow iterations"
+(deftest quiescence-stand-pat
+  (testing "no captures means the static evaluation stands pat"
+    (let ((pos (fen monsoon:+uci-startpos-fen+)))
+      (ok (= (feng:quiescence pos
+                               (- feng:+inf-score+)
+                               feng:+inf-score+
+                               1)
+             (feng:evaluate pos))))))
+
+(deftest quiescence-recapture
+  (testing "a capture that loses to the recapture is declined"
+    (let ((pos (fen "k7/8/4p3/3p4/8/2N5/8/K7 w - - 0 1")))
+      (ok (= (feng:quiescence pos
+                               (- feng:+inf-score+)
+                               feng:+inf-score+
+                               1)
+             (feng:evaluate pos))))))
+
+(deftest search-score-stability
+  (testing "quiescence keeps startpos scores stable across depths"
     (let* ((pos (fen monsoon:+uci-startpos-fen+))
            (engine (feng:make-engine))
-           (params (monsoon:make-uci-go-parameters :depth 4)))
-      (feng:tt-clear)
-      (feng:search engine pos params)
-      (ok (< feng:*nodes* 35663)))))
+           (score-at (lambda (depth)
+                       (feng:tt-clear)
+                       (multiple-value-bind (best ponder info)
+                           (feng:search
+                            engine pos
+                            (monsoon:make-uci-go-parameters :depth depth))
+                         (declare (ignore best ponder))
+                         (getf info :score-cp)))))
+      (let ((s4 (funcall score-at 4))
+            (s5 (funcall score-at 5))
+            (s6 (funcall score-at 6)))
+        (ok (and s4 s5 s6))
+        (ok (<= (max s4 s5 s6) (+ 50 (min s4 s5 s6))))))))

@@ -12,6 +12,29 @@ leads. The king ranks last as an attacker; victims are never kings.")
   "Depth bound of the deepening loop when a clock or an infinite go
 governs instead of a requested depth. Deadlines and stop requests end
 real searches far below it.")
+(defconstant +delta-margin+ 200
+  "Quiescence delta-pruning margin: a capture that cannot lift the
+stand-pat score past alpha even with its victim value and this margin
+is skipped.")
+
+(defconstant +max-qsearch-ply+ 128
+  "Distance from the root at which the quiescence search stops and
+returns the static evaluation.")
+
+(defun capture-victim (pos move)
+  "The piece keyword MOVE captures in POS, nil for a quiet move. En
+passant counts as capturing a pawn."
+  (declare (type monsoon:position pos)
+           (type monsoon:move move))
+  (monsoon:with-move (from to promotion flags) move
+    (declare (ignore promotion flags))
+    (if (monsoon:occupied-p pos to)
+        (monsoon:piece-at pos to)
+        ;; A pawn stepping onto the en passant square captures the pawn
+        ;; that double-stepped past it.
+        (when (and (eq (monsoon:piece-at pos from) :pawn)
+                   (eql to (monsoon:pos-ep-square pos)))
+            :pawn))))
 
 (defun move-order-score (pos move)
   "MVV-LVA ordering score of MOVE in POS: captures and promotions lead,
@@ -22,16 +45,10 @@ pawn."
            (type monsoon:move move)
            (values fixnum))
   (monsoon:with-move (from to promotion flags) move
-    (declare (ignore flags))
+    (declare (ignore to flags))
     (let ((score 0))
       (declare (type fixnum score))
-      (let ((victim (if (monsoon:occupied-p pos to)
-                        (monsoon:piece-at pos to)
-                        ;; A pawn stepping onto the en passant square
-                        ;; captures the pawn that double-stepped past it.
-                        (when (and (eq (monsoon:piece-at pos from) :pawn)
-                                   (eql to (monsoon:pos-ep-square pos)))
-                          :pawn))))
+      (let ((victim (capture-victim pos move)))
         (when victim
           (incf score (- (* 16 (aref +order-values+ (piece-index victim)))
                          (aref +order-values+
@@ -57,6 +74,91 @@ generation order and node counts stay deterministic."
                                        move))
                                moves)
                        #'> :key #'car)))
+(defun loud-move-p (pos move)
+  "True when MOVE is a capture or a promotion, the moves the quiescence
+search considers."
+  (declare (type monsoon:position pos)
+           (type monsoon:move move))
+  (monsoon:with-move (from to promotion flags) move
+    (declare (ignore from to flags))
+    (or promotion (capture-victim pos move))))
+
+(defun loud-moves (pos)
+  "The legal captures and promotions of POS."
+  (declare (type monsoon:position pos) (values list))
+  (remove-if-not (lambda (move) (loud-move-p pos move))
+                 (monsoon:generate-legal-moves pos)))
+
+(defun delta-skippable-p (pos move stand-pat alpha)
+  "True when MOVE is a plain capture too small to lift STAND-PAT past
+ALPHA even with its victim for free. Promotions never skip."
+  (declare (type monsoon:position pos)
+           (type monsoon:move move)
+           (type fixnum stand-pat alpha))
+  (monsoon:with-move (from to promotion flags) move
+    (declare (ignore from to flags))
+    (and (null promotion)
+         (let ((victim (capture-victim pos move)))
+           (and victim
+                (<= (+ stand-pat
+                       (aref +order-values+ (piece-index victim))
+                       +delta-margin+)
+                    alpha))))))
+
+(defun quiescence (pos alpha beta ply)
+  "Quiescence search at the horizon: stand pat when not in check and
+search only captures and promotions, ranked by MVV-LVA, with delta
+pruning skipping captures too small to lift the stand-pat score past
+alpha. In check there is no standing pat: every evasion is searched,
+and a node with none is mated. The transposition table is not used,
+so depth-zero entries cannot churn it."
+  (declare (type monsoon:position pos)
+           (type fixnum alpha beta ply)
+           (values fixnum))
+  (incf *nodes*)
+  (if (>= ply +max-qsearch-ply+)
+      (evaluate pos)
+      (let ((in-check (monsoon:king-in-check-p pos
+                                               (monsoon:pos-side-to-move pos))))
+        (if in-check
+            (let ((moves (monsoon:generate-legal-moves pos)))
+              (if (null moves)
+                  (- ply +mate-score+)
+                  (let ((best most-negative-fixnum))
+                    (declare (type fixnum best))
+                    (dolist (move (order-moves pos moves) best)
+                      (let ((score (- (quiescence (monsoon:do-move pos move)
+                                                  (- beta)
+                                                  (- alpha)
+                                                  (1+ ply)))))
+                        (declare (type fixnum score))
+                        (when (> score best)
+                          (setf best score))
+                        (when (>= score beta)
+                          (return best))
+                        (when (> score alpha)
+                          (setf alpha score)))))))
+            (let ((stand-pat (evaluate pos)))
+              (declare (type fixnum stand-pat))
+              (if (>= stand-pat beta)
+                  stand-pat
+                  (let ((best stand-pat))
+                    (declare (type fixnum best))
+                    (when (> stand-pat alpha)
+                      (setf alpha stand-pat))
+                    (dolist (move (order-moves pos (loud-moves pos)) best)
+                      (unless (delta-skippable-p pos move stand-pat alpha)
+                        (let ((score (- (quiescence (monsoon:do-move pos move)
+                                                    (- beta)
+                                                    (- alpha)
+                                                    (1+ ply)))))
+                          (declare (type fixnum score))
+                          (when (> score best)
+                            (setf best score))
+                          (when (>= score beta)
+                            (return best))
+                          (when (> score alpha)
+                              (setf alpha score))))))))))))
 
 (defun negamax (pos depth alpha beta ply)
   "Negamax alpha-beta over POS at fixed DEPTH, consulting the
@@ -65,13 +167,14 @@ trying the remaining moves in MVV-LVA order.
 
 The score is from the side to move's perspective; ALPHA and BETA are the
 usual bounds. PLY is the distance from the root and ranks mates: being
-mated sooner is worse, so mates are found as early as possible."
+mated sooner is worse, so mates are found as early as possible. Depth
+zero hands off to the quiescence search."
   (declare (type monsoon:position pos)
            (type fixnum depth alpha beta ply)
            (values fixnum))
   (incf *nodes*)
   (if (zerop depth)
-      (evaluate pos)
+        (quiescence pos alpha beta ply)
       (let ((moves (monsoon:generate-legal-moves pos)))
         (if (null moves)
             (if (monsoon:king-in-check-p pos (monsoon:pos-side-to-move pos))
