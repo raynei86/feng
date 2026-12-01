@@ -5,8 +5,8 @@
 #   e.g. scripts/match.sh gnuchessu
 #
 # Build feng first: qlot exec sbcl --eval (asdf:make :feng)
-# feng currently ignores time controls and always searches to a fixed
-# depth (default 4), so tc only limits the opponent.
+# feng honors go time controls with a per-move budget, so tc limits
+# both engines.
 
 set -e
 
