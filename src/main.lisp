@@ -1,5 +1,5 @@
 (uiop:define-package feng
-  (:use #:cl #:iterate))
+  (:use #:cl))
 (in-package #:feng)
 
 (defclass feng-engine (monsoon:uci-engine) ())

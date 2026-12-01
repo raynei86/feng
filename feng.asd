@@ -2,7 +2,7 @@
   :version "0.0.1"
   :author "Lihui Zhang"
   :license "MIT"
-  :depends-on ("iterate" "serapeum" "alexandria" "monsoon")
+  :depends-on ("serapeum" "alexandria" "monsoon")
   :components ((:module "src"
                 :components
                 ((:file "main"))))
