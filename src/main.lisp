@@ -8,9 +8,13 @@
            #:negamax
            #:score-info
            #:evaluate
-           #:material-value
-           #:pst-value
-           #:+material-values+
+           #:evaluate-parts
+           #:game-phase
+           #:mg-pst-value
+           #:eg-pst-value
+           #:mg-material-value
+           #:eg-material-value
+           #:insufficient-material-p
            #:+mate-score+
            #:+inf-score+
            #:tt-clear

@@ -13,16 +13,59 @@
 
 (deftest pst-orientation
   (testing "white reads tables flipped, black reads them directly"
-    (ok (= (feng:pst-value :pawn :white (monsoon:sq :e4)) 20))
-    (ok (= (feng:pst-value :pawn :white (monsoon:sq :e2)) -20))
-    (ok (= (feng:pst-value :pawn :black (monsoon:sq :e7)) -20))
-    (ok (= (feng:pst-value :pawn :black (monsoon:sq :e2)) 50))))
+    (ok (= (feng:mg-pst-value :pawn :white (monsoon:sq :e4)) 17))
+    (ok (= (feng:mg-pst-value :pawn :white (monsoon:sq :e2)) -15))
+    (ok (= (feng:mg-pst-value :pawn :black (monsoon:sq :e7)) -15))
+    (ok (= (feng:mg-pst-value :pawn :black (monsoon:sq :e2)) 68))
+    (ok (= (feng:eg-pst-value :pawn :white (monsoon:sq :e4)) -7))
+    (ok (= (feng:mg-pst-value :king :white (monsoon:sq :g1)) 24))))
 
-(deftest evaluate-sign
-  (testing "evaluate is from the side to move's perspective"
-    (ok (= (feng:evaluate (fen "8/8/8/8/4P3/8/8/8 w - - 0 1")) 120))
-    (ok (= (feng:evaluate (fen "8/8/8/8/4P3/8/8/8 b - - 0 1")) -120))
-    (ok (= (feng:evaluate (fen "8/4p3/8/8/8/8/8/8 w - - 0 1")) -80))))
+(deftest evaluate-tapered
+  (testing "bare positions score their endgame halves"
+    (let ((pos (fen "k7/8/8/8/4P3/8/8/7K w - - 0 1")))
+      (multiple-value-bind (mg eg phase)
+          (feng:evaluate-parts pos)
+        (ok (= mg 126))
+        (ok (= eg 109))
+        (ok (= phase 256)))
+      (ok (= (feng:evaluate pos) 109))
+      (ok (= (feng:evaluate (fen "k7/8/8/8/4P3/8/8/7K b - - 0 1")) -109)))))
+
+(deftest evaluate-startpos-symmetry
+  (testing "startpos terms cancel; only the tempo bonus remains"
+    (ok (= (feng:game-phase (fen monsoon:+uci-startpos-fen+)) 0))
+    (ok (= (feng:evaluate (fen monsoon:+uci-startpos-fen+)) 15))
+    (ok (= (feng:evaluate
+            (fen "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1"))
+           -15))))
+
+(deftest evaluate-bishop-pair
+  (testing "the pair bonus lands in both scores"
+    (multiple-value-bind (mg eg phase)
+        (feng:evaluate-parts (fen "k7/8/8/8/8/8/8/KBB5 w - - 0 1"))
+      (ok (= mg 743))
+      (ok (= eg 607))
+      (ok (= phase 235)))))
+
+(deftest evaluate-rook-open
+  (testing "an open file pays the rook"
+    (multiple-value-bind (mg eg phase)
+        (feng:evaluate-parts (fen "k7/8/8/8/8/8/8/K5R1 w - - 0 1"))
+      (ok (= mg 465))
+      (ok (= eg 528))
+      (ok (= phase 235)))))
+
+(deftest evaluate-doubled
+  (testing "doubled pawns pay the penalty"
+    (multiple-value-bind (mg eg)
+        (feng:evaluate-parts (fen "k7/8/8/8/8/4P3/4P3/7K w - - 0 1"))
+      (ok (= mg 152))
+      (ok (= eg 190)))))
+
+(deftest evaluate-insufficient
+  (testing "bare minors with nothing else score zero"
+    (ok (= (feng:evaluate (fen "k7/8/8/8/8/8/8/KB6 w - - 0 1")) 0))
+    (ok (= (feng:evaluate (fen "k7/8/8/8/8/8/8/KB6 b - - 0 1")) 0))))
 
 (deftest search-finds-mate
   (testing "depth 2 finds the rook mate and reports it"
