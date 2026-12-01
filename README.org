@@ -1,1 +1,4 @@
 * Feng  - A chess engine in Common Lisp
+
+** AI Statement
+This project was created with heavy AI assistance.
