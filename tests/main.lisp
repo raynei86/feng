@@ -222,6 +222,21 @@
                                1)
              (feng:evaluate pos))))))
 
+(deftest search-check-extension
+  (testing "a forced checking mate appears an iteration early"
+    (let* ((pos (fen "k7/8/1K6/3p4/8/8/8/3Q4 w - - 0 1"))
+           (engine (feng:make-engine)))
+      (feng:tt-clear)
+      (multiple-value-bind (best1 ponder1 info1)
+          (feng:search engine pos (monsoon:make-uci-go-parameters :depth 1))
+        (declare (ignore best1 ponder1))
+        (ok (null (getf info1 :score-mate))))
+      (multiple-value-bind (best ponder info)
+          (feng:search engine pos (monsoon:make-uci-go-parameters :depth 2))
+        (declare (ignore ponder))
+        (ok (string= (monsoon:uci-move-string best) "d1d5"))
+        (ok (= (getf info :score-mate) 2))
+        (ok (= (getf info :depth) 2))))))
 (deftest search-score-stability
   (testing "quiescence keeps startpos scores stable across depths"
     (let* ((pos (fen monsoon:+uci-startpos-fen+))

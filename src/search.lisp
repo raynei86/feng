@@ -16,6 +16,9 @@ real searches far below it.")
   "Quiescence delta-pruning margin: a capture that cannot lift the
 stand-pat score past alpha even with its victim value and this margin
 is skipped.")
+(defconstant +max-extension-ply+ 64
+  "Check extensions stop at this distance from the root, so a cascade
+of mutual checks cannot stretch a search without bound.")
 
 (defconstant +max-qsearch-ply+ 128
   "Distance from the root at which the quiescence search stops and
@@ -161,9 +164,10 @@ so depth-zero entries cannot churn it."
                               (setf alpha score))))))))))))
 
 (defun negamax (pos depth alpha beta ply)
-  "Negamax alpha-beta over POS at fixed DEPTH, consulting the
-transposition table for cutoffs and for a move to try first, and
-trying the remaining moves in MVV-LVA order.
+  "Negamax alpha-beta over POS, consulting the transposition table for
+cutoffs and for a move to try first, trying the remaining moves in
+MVV-LVA order, and extending one ply when the side to move is in
+check.
 
 The score is from the side to move's perspective; ALPHA and BETA are the
 usual bounds. PLY is the distance from the root and ranks mates: being
@@ -174,10 +178,12 @@ zero hands off to the quiescence search."
            (values fixnum))
   (incf *nodes*)
   (if (zerop depth)
-        (quiescence pos alpha beta ply)
-      (let ((moves (monsoon:generate-legal-moves pos)))
+      (quiescence pos alpha beta ply)
+      (let ((moves (monsoon:generate-legal-moves pos))
+            (in-check (monsoon:king-in-check-p pos
+                                               (monsoon:pos-side-to-move pos))))
         (if (null moves)
-            (if (monsoon:king-in-check-p pos (monsoon:pos-side-to-move pos))
+            (if in-check
                 (- ply +mate-score+)
                 0)
             (multiple-value-bind (tt-score tt-flag tt-depth tt-move found-p)
@@ -196,12 +202,19 @@ zero hands off to the quiescence search."
                 (declare (type monsoon:move hash-move))
                 (let ((best most-negative-fixnum)
                       (best-move 0)
-                      (flag :upper))
-                  (declare (type fixnum best)
+                      (flag :upper)
+                      ;; A node in check extends one ply: its moves keep
+                      ;; the remaining depth, so forcing lines reach the
+                      ;; quiescence search instead of a raw evaluation.
+                      (next-depth (if (and in-check
+                                            (< ply +max-extension-ply+))
+                                      depth
+                                      (1- depth))))
+                  (declare (type fixnum best next-depth)
                            (type monsoon:move best-move))
                   (dolist (move (order-moves pos moves hash-move) best)
                     (let ((score (- (negamax (monsoon:do-move pos move)
-                                             (1- depth)
+                                             next-depth
                                              (- beta)
                                              (- alpha)
                                              (1+ ply)))))
