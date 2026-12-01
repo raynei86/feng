@@ -10,6 +10,9 @@
                  (:file "eval")
                  (:file "search"))))
   :description "A chess engine in Common Lisp"
+  :build-operation "program-op"
+  :build-pathname "feng"
+  :entry-point "feng:main"
   :in-order-to ((test-op (test-op "feng/tests"))))
 
 (defsystem "feng/tests"
