@@ -12,7 +12,11 @@
            #:pst-value
            #:+material-values+
            #:+mate-score+
-           #:+inf-score+))
+           #:+inf-score+
+           #:tt-clear
+           #:tt-store
+           #:tt-probe
+           #:*nodes*))
 (in-package #:feng)
 
 (defclass feng-engine (monsoon:uci-engine) ())

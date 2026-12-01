@@ -8,6 +8,7 @@
                 ((:file "main")
                  (:file "pst")
                  (:file "eval")
+                 (:file "tt")
                  (:file "search"))))
   :description "A chess engine in Common Lisp"
   :build-operation "program-op"

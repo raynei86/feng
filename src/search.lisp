@@ -1,19 +1,10 @@
-;;;; Fixed-depth alpha-beta search.
+;;;; Fixed-depth alpha-beta search with a transposition table.
 
 (in-package #:feng)
 
-(defconstant +mate-score+ 100000
-  "Score magnitude of a mate. A position where the side to move is mated
-at ply P scores P minus this value, so shallower mates are worse for the
-mated side and better for the mating side.")
-
-(defconstant +inf-score+ 1000000
-  "Search bound standing in for infinity. Far beyond any score the
-evaluation can produce, and safely below the fixnum limit so negating it
-never overflows.")
-
 (defun negamax (pos depth alpha beta ply)
-  "Negamax alpha-beta over POS at fixed DEPTH.
+  "Negamax alpha-beta over POS at fixed DEPTH, consulting the
+transposition table for cutoffs and for a move to try first.
 
 The score is from the side to move's perspective; ALPHA and BETA are the
 usual bounds. PLY is the distance from the root and ranks mates: being
@@ -21,32 +12,49 @@ mated sooner is worse, so mates are found as early as possible."
   (declare (type monsoon:position pos)
            (type fixnum depth alpha beta ply)
            (values fixnum))
-  (cond
-    ((zerop depth)
-     (evaluate pos))
-    (t
-     (let ((moves (monsoon:generate-legal-moves pos)))
-       (cond
-         ((null moves)
-          (if (monsoon:king-in-check-p pos (monsoon:pos-side-to-move pos))
-              (- ply +mate-score+)
-              0))
-         (t
-          (let ((best most-negative-fixnum))
-            (declare (type fixnum best))
-            (dolist (move moves best)
-              (let ((score (- (negamax (monsoon:do-move pos move)
-                                        (1- depth)
-                                        (- beta)
-                                        (- alpha)
-                                        (1+ ply)))))
-                (declare (type fixnum score))
-                (when (> score best)
-                  (setf best score))
-                (when (>= score beta)
-                  (return best))
-                (when (> score alpha)
-                  (setf alpha score)))))))))))
+  (incf *nodes*)
+  (if (zerop depth)
+      (evaluate pos)
+      (let ((moves (monsoon:generate-legal-moves pos)))
+        (if (null moves)
+            (if (monsoon:king-in-check-p pos (monsoon:pos-side-to-move pos))
+                (- ply +mate-score+)
+                0)
+            (multiple-value-bind (tt-score tt-flag tt-depth tt-move found-p)
+                (tt-probe pos ply)
+              (when (and found-p (>= tt-depth depth))
+                (case tt-flag
+                  (:exact (return-from negamax tt-score))
+                  (:lower (when (>= tt-score beta)
+                            (return-from negamax tt-score)))
+                  (:upper (when (<= tt-score alpha)
+                            (return-from negamax tt-score)))))
+              (when (and found-p (plusp tt-move) (member tt-move moves))
+                (setf moves (cons tt-move (remove tt-move moves))))
+              (let ((best most-negative-fixnum)
+                    (best-move 0)
+                    (flag :upper))
+                (declare (type fixnum best)
+                         (type monsoon:move best-move))
+                (dolist (move moves best)
+                  (let ((score (- (negamax (monsoon:do-move pos move)
+                                           (1- depth)
+                                           (- beta)
+                                           (- alpha)
+                                           (1+ ply)))))
+                    (declare (type fixnum score))
+                    (when (> score best)
+                      (setf best score
+                            best-move move))
+                    (when (>= score beta)
+                      (setf flag :lower)
+                      (return))
+                    (when (> score alpha)
+                      (setf alpha score))))
+                (unless (eq flag :lower)
+                  (setf flag (if (> best alpha) :exact :upper)))
+                (tt-store pos depth best flag best-move ply)
+                best))))))
 
 (defun score-info (score)
   "The score part of the final info plist: mate distance or centipawns."
@@ -74,6 +82,7 @@ between root moves by returning the best move found so far."
               (alpha (- +inf-score+))
               (beta +inf-score+))
           (declare (type fixnum best-score alpha beta))
+          (setf *nodes* 0)
           (dolist (move moves)
             (let ((score (- (negamax (monsoon:do-move position move)
                                      (1- depth)
@@ -91,7 +100,11 @@ between root moves by returning the best move found so far."
           (values best-move
                   nil
                   (append (list :depth depth)
-                          (score-info best-score)))))))
+                          (score-info best-score)
+                          (list :nodes *nodes*)))))))
+
+(defmethod monsoon:uci-new-game ((engine feng-engine))
+  (tt-clear))
 
 (defun make-engine ()
   "A Feng engine with the search attached."

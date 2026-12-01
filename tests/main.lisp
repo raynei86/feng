@@ -49,3 +49,52 @@
            (best (feng:search engine pos
                               (monsoon:make-uci-go-parameters :depth 2))))
       (ok (member best (monsoon:generate-legal-moves pos))))))
+
+(deftest tt-round-trip
+  (testing "entries store and probe back with mate adjustment"
+    (let* ((pos (fen "k7/8/1K6/8/8/8/8/7R w - - 0 1"))
+           (mate-move (monsoon:uci-parse-move pos "h1h8")))
+      (feng:tt-clear)
+      (feng:tt-store pos 4 99998 :lower mate-move 2)
+      (multiple-value-bind (score flag depth move found-p)
+          (feng:tt-probe pos 4)
+        (ok found-p)
+        (ok (= score 99996))
+        (ok (eq flag :lower))
+        (ok (= depth 4))
+        (ok (= move mate-move)))
+      (feng:tt-store pos 3 35 :exact 0 5)
+      (multiple-value-bind (score flag depth move found-p)
+          (feng:tt-probe pos 1)
+        (ok found-p)
+        (ok (= score 35))
+        (ok (eq flag :exact))
+        (ok (= depth 3))
+        (ok (zerop move))))))
+
+(deftest tt-warm-mate
+  (testing "a warm table preserves the mate and cuts nodes"
+    (let* ((pos (fen "k7/8/1K6/8/8/8/8/7R w - - 0 1"))
+           (engine (feng:make-engine))
+           (params (monsoon:make-uci-go-parameters :depth 2)))
+      (feng:tt-clear)
+      (feng:search engine pos params)
+      (let ((cold feng:*nodes*))
+        (multiple-value-bind (best ponder info)
+            (feng:search engine pos params)
+          (declare (ignore ponder))
+          (ok (string= (monsoon:uci-move-string best) "h1h8"))
+          (ok (= (getf info :score-mate) 1))
+          (ok (< feng:*nodes* cold)))))))
+
+(deftest tt-transposition-cuts-nodes
+  (testing "a warm table reduces nodes on the start position"
+    (let* ((pos (fen monsoon:+uci-startpos-fen+))
+           (engine (feng:make-engine))
+           (params (monsoon:make-uci-go-parameters :depth 3)))
+      (feng:tt-clear)
+      (feng:search engine pos params)
+      (let ((cold feng:*nodes*))
+        (ok (plusp cold))
+        (feng:search engine pos params)
+        (ok (< feng:*nodes* cold))))))
