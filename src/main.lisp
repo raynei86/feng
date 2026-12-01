@@ -1,5 +1,18 @@
 (uiop:define-package feng
-  (:use #:cl))
+  (:shadow #:search)
+  (:use #:cl)
+  (:export #:feng-engine
+           #:make-engine
+           #:main
+           #:search
+           #:negamax
+           #:score-info
+           #:evaluate
+           #:material-value
+           #:pst-value
+           #:+material-values+
+           #:+mate-score+
+           #:+inf-score+))
 (in-package #:feng)
 
 (defclass feng-engine (monsoon:uci-engine) ())

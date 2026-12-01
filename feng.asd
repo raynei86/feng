@@ -5,7 +5,10 @@
   :depends-on ("serapeum" "alexandria" "monsoon" "bordeaux-threads")
   :components ((:module "src"
                 :components
-                ((:file "main"))))
+                ((:file "main")
+                 (:file "pst")
+                 (:file "eval")
+                 (:file "search"))))
   :description "A chess engine in Common Lisp"
   :in-order-to ((test-op (test-op "feng/tests"))))
 
