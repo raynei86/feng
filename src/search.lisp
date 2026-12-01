@@ -12,10 +12,12 @@ leads. The king ranks last as an attacker; victims are never kings.")
   "Depth bound of the deepening loop when a clock or an infinite go
 governs instead of a requested depth. Deadlines and stop requests end
 real searches far below it.")
+
 (defconstant +delta-margin+ 200
   "Quiescence delta-pruning margin: a capture that cannot lift the
 stand-pat score past alpha even with its victim value and this margin
 is skipped.")
+
 (defconstant +max-extension-ply+ 64
   "Check extensions stop at this distance from the root, so a cascade
 of mutual checks cannot stretch a search without bound.")
@@ -34,6 +36,10 @@ capture so captures always rank first.")
   "History bonuses clamp here, keeping every quiet below the killer
 band.")
 
+(defconstant +aspiration-delta+ 50
+  "Half-width in centipawns of the root aspiration window opened
+around the previous iteration's score.")
+
 (defun capture-victim (pos move)
   "The piece keyword MOVE captures in POS, nil for a quiet move. En
 passant counts as capturing a pawn."
@@ -47,7 +53,7 @@ passant counts as capturing a pawn."
         ;; that double-stepped past it.
         (when (and (eq (monsoon:piece-at pos from) :pawn)
                    (eql to (monsoon:pos-ep-square pos)))
-            :pawn))))
+          :pawn))))
 
 (defun move-order-score (pos move)
   "MVV-LVA ordering score of MOVE in POS: captures and promotions lead,
@@ -69,6 +75,7 @@ pawn."
       (when promotion
         (incf score (* 16 (aref +order-values+ (piece-index promotion)))))
       score)))
+
 (defparameter *killers*
   (make-array 512 :element-type 'fixnum :initial-element 0)
   "Two quiet-refutation slots per ply, indexed (+ (* ply 2) slot): the
@@ -130,8 +137,7 @@ squared."
                                      1)
                                   from
                                   to))
-            (* depth depth)))))
-
+              (* depth depth)))))
 (defun order-moves (pos moves &optional (tt-move 0) (ply 0))
   "MOVES ordered best-first for the search: the transposition move when
 it is among them, then captures and promotions by MVV-LVA, then quiet
@@ -157,6 +163,7 @@ deterministic."
                                            move)))
                                  moves)
                          #'> :key #'car))))
+
 (defun loud-move-p (pos move)
   "True when MOVE is a capture or a promotion, the moves the quiescence
 search considers."
@@ -209,7 +216,7 @@ so depth-zero entries cannot churn it."
                   (- ply +mate-score+)
                   (let ((best most-negative-fixnum))
                     (declare (type fixnum best))
-                    (dolist (move (order-moves pos moves) best)
+                      (dolist (move (order-moves pos moves 0 ply) best)
                       (let ((score (- (quiescence (monsoon:do-move pos move)
                                                   (- beta)
                                                   (- alpha)
@@ -241,13 +248,14 @@ so depth-zero entries cannot churn it."
                           (when (>= score beta)
                             (return best))
                           (when (> score alpha)
-                              (setf alpha score))))))))))))
+                            (setf alpha score))))))))))))
 
 (defun negamax (pos depth alpha beta ply)
   "Negamax alpha-beta over POS, consulting the transposition table for
 cutoffs and a move to try first, extending one ply when the side to
-move is in check, and ordering moves by MVV-LVA with killer and history
-bonuses for quiets.
+move is in check, ordering moves by MVV-LVA with killer and history
+bonuses for quiets, and scouting every move after the first with a
+null window (principal variation search).
 
 The score is from the side to move's perspective; ALPHA and BETA are the
 usual bounds. PLY is the distance from the root and ranks mates: being
@@ -283,6 +291,7 @@ zero hands off to the quiescence search."
                 (let ((best most-negative-fixnum)
                       (best-move 0)
                       (flag :upper)
+                      (first-p t)
                       ;; A node in check extends one ply: its moves keep
                       ;; the remaining depth, so forcing lines reach the
                       ;; quiescence search instead of a raw evaluation.
@@ -291,24 +300,45 @@ zero hands off to the quiescence search."
                                       depth
                                       (1- depth))))
                   (declare (type fixnum best next-depth)
-                           (type monsoon:move best-move))
-                    (dolist (move (order-moves pos moves hash-move ply) best)
-                    (let ((score (- (negamax (monsoon:do-move pos move)
-                                             next-depth
-                                             (- beta)
-                                             (- alpha)
-                                             (1+ ply)))))
+                           (type monsoon:move best-move)
+                           (type boolean first-p))
+                  (dolist (move (order-moves pos moves hash-move ply) best)
+                    (let ((score
+                           (if first-p
+                               (- (negamax (monsoon:do-move pos move)
+                                           next-depth
+                                           (- beta)
+                                           (- alpha)
+                                           (1+ ply)))
+                               ;; Scout later moves with a null window and
+                               ;; re-search in full only on a fail high.
+                               (let ((scout
+                                      (- (negamax (monsoon:do-move pos move)
+                                                  next-depth
+                                                  (- (+ alpha 1))
+                                                  (- alpha)
+                                                  (1+ ply)))))
+                                 (declare (type fixnum scout))
+                                 (if (and (> scout alpha)
+                                          (< (+ alpha 1) beta))
+                                     (- (negamax (monsoon:do-move pos move)
+                                                 next-depth
+                                                 (- beta)
+                                                 (- alpha)
+                                                 (1+ ply)))
+                                     scout)))))
                       (declare (type fixnum score))
+                      (setf first-p nil)
                       (when (> score best)
                         (setf best score
                               best-move move))
-                        (when (>= score beta)
-                          (setf flag :lower)
-                          ;; A quiet refutation feeds the killer and
-                          ;; history tables for later nodes.
-                          (unless (capture-victim pos move)
-                            (record-quiet-cutoff pos move ply depth))
-                          (return))
+                      (when (>= score beta)
+                        (setf flag :lower)
+                        ;; A quiet refutation feeds the killer and
+                        ;; history tables for later nodes.
+                        (unless (capture-victim pos move)
+                          (record-quiet-cutoff pos move ply depth))
+                        (return))
                       (when (> score alpha)
                         (setf alpha score))))
                   (unless (eq flag :lower)
@@ -357,17 +387,18 @@ one."
 
 (defun search (engine position params)
   "The engine's search function: iterative-deepening alpha-beta over
-POSITION.
+POSITION, opening an aspiration window from depth four whose failures
+re-search at full width.
 
 Deepens from one ply up to the go depth (default 5, or bounded by the
 clock when a time control governs instead), ordering root moves with
 the previous iteration's best first and the rest by MVV-LVA. Every
-completed iteration reports an info line and becomes the fallback
-result; a stop request or deadline between root moves keeps the
-interrupted iteration's best-so-far, valid because the previous best
-was searched first. Honors go movetime and the wtime/btime clock
-parameters. Returns the best move, no ponder move, and the final info
-plist."
+accepted iteration reports an info line and becomes the fallback
+result; a stop request or deadline between root moves keeps the last
+completed result, or the interrupted full-width partial when one
+exists, valid because the previous best is searched first. Honors go
+movetime and the wtime/btime clock parameters. Returns the best move,
+no ponder move, and the final info plist."
   (declare (type monsoon:uci-engine engine)
            (type monsoon:position position)
            (type monsoon:uci-go-parameters params))
@@ -391,52 +422,99 @@ plist."
           (clear-quiet-heuristics)
           (block deepening
             (loop for depth from 1 to max-depth
-                  do (let ((alpha (- +inf-score+))
-                           (iter-move 0)
-                           (iter-score (- +inf-score+)))
-                       (declare (type fixnum alpha iter-score)
-                                (type monsoon:move iter-move))
-                       (dolist (move (order-moves position moves best-move))
-                         (let ((score (- (negamax (monsoon:do-move position move)
-                                                  (1- depth)
-                                                  (- +inf-score+)
-                                                  (- alpha)
-                                                  1))))
-                           (declare (type fixnum score))
-                           (when (> score iter-score)
-                             (setf iter-score score
-                                   iter-move move))
-                           (when (> score alpha)
-                             (setf alpha score))
-                           ;; A stop request or deadline between root
-                           ;; moves keeps the interrupted iteration's
-                           ;; best-so-far: the previous best was
-                           ;; searched first, so it is at least as good
-                           ;; as the last completed choice.
-                           (when (and (or (monsoon:uci-stop-requested-p engine)
-                                          (and deadline (>= (now-ms) deadline)))
-                                      (or (plusp iter-move)
-                                          (plusp depth-done)))
-                             (when (plusp iter-move)
-                               (setf best-move iter-move
-                                     best-score iter-score
-                                     depth-done depth))
-                             (return-from deepening))))
-                       ;; The iteration completed.
-                       (setf best-move iter-move
-                             best-score iter-score
-                             depth-done depth)
-                       (let ((elapsed (- (now-ms) started)))
-                         (apply #'monsoon:uci-send-info engine
-                                :depth depth
-                                :time elapsed
-                                :nodes *nodes*
-                                :nps (nodes-per-second *nodes* elapsed)
-                                (score-info best-score)))
-                       (when (or (mate-fully-searched-p best-score depth)
-                                 (monsoon:uci-stop-requested-p engine)
-                                 (and deadline (>= (now-ms) deadline)))
-                         (return-from deepening)))))
+                  do (flet ((iterate (window-p alpha beta)
+                              "One root pass at DEPTH over [ALPHA, BETA]:
+the pass's best move and score with completion true when it finished,
+or (0 0 nil) when a stop request or deadline interrupted it. A
+full-width partial already became the fallback result; a windowed
+partial is only a bound."
+                              (declare (type boolean window-p)
+                                       (type fixnum alpha beta)
+                                       (values monsoon:move fixnum boolean))
+                                (block iterate
+                              (let ((iter-move 0)
+                                    (iter-score (- +inf-score+)))
+                                (declare (type monsoon:move iter-move)
+                                         (type fixnum iter-score))
+                                (dolist (move (order-moves position moves
+                                                            best-move 0))
+                                  (let ((score
+                                         (- (negamax
+                                             (monsoon:do-move position move)
+                                             (1- depth)
+                                             (- beta)
+                                             (- alpha)
+                                             1))))
+                                    (declare (type fixnum score))
+                                    (when (> score iter-score)
+                                      (setf iter-score score
+                                            iter-move move))
+                                    (when (> score alpha)
+                                      (setf alpha score))
+                                    ;; A stop request or deadline between
+                                    ;; root moves: a full-width partial is
+                                    ;; a valid fallback because the
+                                    ;; previous best was searched first.
+                                    (when (and (or (monsoon:uci-stop-requested-p
+                                                   engine)
+                                                   (and deadline
+                                                        (>= (now-ms) deadline)))
+                                               (or (plusp iter-move)
+                                                   (plusp depth-done)))
+                                      (when (and (not window-p)
+                                                 (plusp iter-move))
+                                        (setf best-move iter-move
+                                              best-score iter-score
+                                              depth-done depth))
+                                      (return-from iterate
+                                        (values 0 0 nil)))
+                                    (when (>= score beta)
+                                      (return-from iterate
+                                        (values iter-move iter-score t))))
+                                  )
+                                  (values iter-move iter-score t)))))
+                    (let* ((window-p (and (>= depth 4)
+                                          (= depth-done (1- depth))
+                                          (< (abs best-score)
+                                             +tt-mate-threshold+)))
+                           (alpha0 (if window-p
+                                       (- best-score +aspiration-delta+)
+                                       (- +inf-score+)))
+                           (beta0 (if window-p
+                                      (+ best-score +aspiration-delta+)
+                                      +inf-score+)))
+                      (multiple-value-bind (iter-move iter-score completed-p)
+                          (iterate window-p alpha0 beta0)
+                        (if (and completed-p window-p
+                                 (or (<= iter-score alpha0)
+                                     (>= iter-score beta0)))
+                            ;; The aspiration window failed: the score
+                            ;; is only a bound, so search again at full
+                            ;; width before accepting anything.
+                            (multiple-value-bind (r-move r-score done-p)
+                                (iterate nil (- +inf-score+) +inf-score+)
+                              (unless done-p
+                                (return-from deepening))
+                              (setf best-move r-move
+                                    best-score r-score
+                                    depth-done depth))
+                            (progn
+                              (unless completed-p
+                                (return-from deepening))
+                              (setf best-move iter-move
+                                    best-score iter-score
+                                    depth-done depth))))
+                      (let ((elapsed (- (now-ms) started)))
+                        (apply #'monsoon:uci-send-info engine
+                               :depth depth
+                               :time elapsed
+                               :nodes *nodes*
+                               :nps (nodes-per-second *nodes* elapsed)
+                               (score-info best-score)))
+                      (when (or (mate-fully-searched-p best-score depth)
+                                (monsoon:uci-stop-requested-p engine)
+                                (and deadline (>= (now-ms) deadline)))
+                          (return-from deepening))))))
           (values best-move
                   nil
                   (append (list :depth depth-done

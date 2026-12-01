@@ -126,7 +126,7 @@
         (multiple-value-bind (best ponder info)
             (feng:search engine pos params)
           (declare (ignore ponder))
-          (ok (string= (monsoon:uci-move-string best) "d1d5"))
+            (ok (string= (monsoon:uci-move-string best) "d1d5"))
           (ok (= (getf info :score-mate) 2))
           (ok (< feng:*nodes* cold)))))))
 
@@ -204,6 +204,7 @@
         (feng:search engine pos params)
         (ok (= feng:*nodes* first-run))))))
 
+
 (deftest quiescence-stand-pat
   (testing "no captures means the static evaluation stands pat"
     (let ((pos (fen monsoon:+uci-startpos-fen+)))
@@ -234,9 +235,10 @@
       (multiple-value-bind (best ponder info)
           (feng:search engine pos (monsoon:make-uci-go-parameters :depth 2))
         (declare (ignore ponder))
-        (ok (string= (monsoon:uci-move-string best) "d1d5"))
+          (ok (string= (monsoon:uci-move-string best) "d1d5"))
         (ok (= (getf info :score-mate) 2))
         (ok (= (getf info :depth) 2))))))
+
 (deftest search-score-stability
   (testing "quiescence keeps startpos scores stable across depths"
     (let* ((pos (fen monsoon:+uci-startpos-fen+))
