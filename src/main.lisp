@@ -6,6 +6,8 @@
            #:main
            #:search
            #:negamax
+             #:move-order-score
+             #:order-moves
            #:score-info
            #:evaluate
            #:evaluate-parts

@@ -141,3 +141,74 @@
         (ok (plusp cold))
         (feng:search engine pos params)
         (ok (< feng:*nodes* cold))))))
+
+(deftest mvvlva-captures
+  (testing "captures lead by victim then attacker, quiets trail"
+    (let* ((pos (fen "k7/8/8/3q1r1/6P1/4N3/8/K7 w - - 0 1"))
+           (moves (monsoon:generate-legal-moves pos))
+           (ordered (feng:order-moves pos moves))
+           (scores (mapcar (lambda (move) (feng:move-order-score pos move))
+                           ordered)))
+      (ok (equal (mapcar #'monsoon:uci-move-string (subseq ordered 0 3))
+                 '("e3d5" "g4f5" "e3f5")))
+      (ok (every #'>= scores (rest scores)))
+      (ok (zerop (feng:move-order-score pos (monsoon:uci-parse-move pos "a1b1")))))))
+
+(deftest mvvlva-hash-first
+  (testing "a stored quiet move leads even over captures"
+    (let* ((pos (fen "k7/8/8/3q1r1/6P1/4N3/8/K7 w - - 0 1"))
+           (hash (monsoon:uci-parse-move pos "a1b1")))
+      (feng:tt-clear)
+      (feng:tt-store pos 9 0 :exact hash 0)
+      (ok (string= (monsoon:uci-move-string
+                    (first (feng:order-moves
+                            pos (monsoon:generate-legal-moves pos) hash)))
+                     "a1b1")))))
+
+(deftest mvvlva-en-passant
+  (testing "en passant ranks as a pawn capture and leads quiets"
+    (let* ((pos (fen "k7/8/8/3pP3/8/8/8/K7 w - d6 0 1"))
+           (ordered (feng:order-moves pos (monsoon:generate-legal-moves pos))))
+      (ok (plusp (feng:move-order-score pos (monsoon:uci-parse-move pos "e5d6"))))
+      (ok (string= (monsoon:uci-move-string (first ordered)) "e5d6")))))
+
+(deftest mvvlva-promotions
+  (testing "promotions rank by promoted piece ahead of quiets"
+    (let* ((pos (fen "k7/8/8/8/8/8/p7/7K b - - 0 1"))
+           (ordered (feng:order-moves pos (monsoon:generate-legal-moves pos))))
+      (ok (equal (mapcar #'monsoon:uci-move-string (subseq ordered 0 4))
+                 '("a2a1q" "a2a1r" "a2a1b" "a2a1n"))))))
+
+(deftest search-iterative-deepening
+  (testing "deepening stops at a proven mate and reports its depth"
+    (let* ((pos (fen "k7/8/1K6/8/8/8/8/7R w - - 0 1"))
+           (engine (feng:make-engine))
+           (params (monsoon:make-uci-go-parameters :depth 5)))
+      (feng:tt-clear)
+      (multiple-value-bind (best ponder info)
+          (feng:search engine pos params)
+        (declare (ignore ponder))
+        (ok (string= (monsoon:uci-move-string best) "h1h8"))
+        (ok (= (getf info :score-mate) 1))
+        (ok (= (getf info :depth) 2))))))
+
+(deftest search-deterministic
+  (testing "identical searches visit identical node counts"
+    (let* ((pos (fen monsoon:+uci-startpos-fen+))
+           (engine (feng:make-engine))
+           (params (monsoon:make-uci-go-parameters :depth 3)))
+      (feng:tt-clear)
+      (feng:search engine pos params)
+      (let ((first-run feng:*nodes*))
+        (feng:tt-clear)
+        (feng:search engine pos params)
+        (ok (= feng:*nodes* first-run))))))
+
+(deftest search-id-node-economy
+  (testing "ordering pays for the re-searched shallow iterations"
+    (let* ((pos (fen monsoon:+uci-startpos-fen+))
+           (engine (feng:make-engine))
+           (params (monsoon:make-uci-go-parameters :depth 4)))
+      (feng:tt-clear)
+      (feng:search engine pos params)
+      (ok (< feng:*nodes* 35663)))))
