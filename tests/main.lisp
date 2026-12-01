@@ -254,3 +254,29 @@
             (s6 (funcall score-at 6)))
         (ok (and s4 s5 s6))
         (ok (<= (max s4 s5 s6) (+ 50 (min s4 s5 s6))))))))
+
+(deftest quiet-killers-history
+  (testing "a killer leads the quiets and history orders the rest"
+    (let* ((pos (fen "k7/8/8/3q1r1/6P1/4N3/8/K7 w - - 0 1"))
+           (moves (monsoon:generate-legal-moves pos)))
+      (feng:clear-quiet-heuristics)
+      (setf (aref feng:*killers* 6) (monsoon:uci-parse-move pos "a1b2"))
+      (setf (aref feng:*history* 1) 300)
+      (let ((ordered (feng:order-moves pos moves 0 3)))
+        (ok (equal (mapcar #'monsoon:uci-move-string (subseq ordered 0 3))
+                   '("e3d5" "g4f5" "e3f5")))
+        (ok (string= (monsoon:uci-move-string (fourth ordered)) "a1b2"))
+        (ok (string= (monsoon:uci-move-string (fifth ordered)) "a1b1"))))))
+
+(deftest quiet-cutoff-recording
+  (testing "a quiet cutoff becomes a killer and bumps its history"
+    (let* ((pos (fen "k7/8/8/3q1r1/6P1/4N3/8/K7 w - - 0 1"))
+           (move (monsoon:uci-parse-move pos "a1b1")))
+      (feng:clear-quiet-heuristics)
+      (feng:record-quiet-cutoff pos move 5 3)
+      (ok (eql move (aref feng:*killers* 10)))
+      (ok (= (aref feng:*history* 1) 9))
+      (let ((other (monsoon:uci-parse-move pos "a1b2")))
+        (feng:record-quiet-cutoff pos other 5 3)
+        (ok (eql other (aref feng:*killers* 10)))
+        (ok (eql move (aref feng:*killers* 11)))))))

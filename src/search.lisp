@@ -23,6 +23,16 @@ of mutual checks cannot stretch a search without bound.")
 (defconstant +max-qsearch-ply+ 128
   "Distance from the root at which the quiescence search stops and
 returns the static evaluation.")
+(defconstant +killer-bonus-1+ 500
+  "Ordering bonus of the primary killer move, below the cheapest
+capture so captures always rank first.")
+
+(defconstant +killer-bonus-2+ 400
+  "Ordering bonus of the secondary killer move.")
+
+(defconstant +history-bonus-max+ 300
+  "History bonuses clamp here, keeping every quiet below the killer
+band.")
 
 (defun capture-victim (pos move)
   "The piece keyword MOVE captures in POS, nil for a quiet move. En
@@ -59,24 +69,94 @@ pawn."
       (when promotion
         (incf score (* 16 (aref +order-values+ (piece-index promotion)))))
       score)))
+(defparameter *killers*
+  (make-array 512 :element-type 'fixnum :initial-element 0)
+  "Two quiet-refutation slots per ply, indexed (+ (* ply 2) slot): the
+killer moves that caused beta cutoffs. Searches stay under ply 128,
+so 256 rows suffice; entries hold packed moves, zero when unset.")
 
-(defun order-moves (pos moves &optional (tt-move 0))
+(defparameter *history*
+  (make-array 8192 :element-type 'fixnum :initial-element 0)
+  "Quiet-move history counts indexed by side, from square, and to
+square, bumped by depth squared on quiet beta cutoffs.")
+
+(defun clear-quiet-heuristics ()
+  "Empty the killer and history tables; each new search starts from a
+clean slate."
+  (fill *killers* 0)
+  (fill *history* 0))
+
+(declaim (inline history-index))
+
+(defun history-index (side from to)
+  "The *history* slot for a move from FROM to TO by SIDE."
+  (declare (type fixnum side from to) (values fixnum))
+  (+ (* side 4096) (* from 64) to))
+
+(defun quiet-bonus (move side ply)
+  "Ordering bonus for the quiet MOVE at PLY: the two killer moves for
+that ply lead the quiets, then the rest follow their history counts,
+clamped below the killer band."
+  (declare (type monsoon:move move)
+           (type fixnum side ply)
+           (values fixnum))
+  (let ((row (* 2 ply)))
+    (declare (type fixnum row))
+    (cond ((eql move (aref *killers* row)) +killer-bonus-1+)
+          ((eql move (aref *killers* (+ row 1))) +killer-bonus-2+)
+          (t (monsoon:with-move (from to promotion flags) move
+               (declare (ignore promotion flags))
+               (min (aref *history* (history-index side from to))
+                    +history-bonus-max+))))))
+
+(defun record-quiet-cutoff (pos move ply depth)
+  "Store the quiet beta-cutoff MOVE in the killer slots for PLY,
+shifting the older slot down, and bump its history count by DEPTH
+squared."
+  (declare (type monsoon:position pos)
+           (type monsoon:move move)
+           (type fixnum ply depth))
+  (let ((row (* 2 ply)))
+    (declare (type fixnum row))
+    (unless (eql move (aref *killers* row))
+      (setf (aref *killers* (+ row 1)) (aref *killers* row)
+            (aref *killers* row) move))
+    (monsoon:with-move (from to promotion flags) move
+      (declare (ignore promotion flags))
+      (incf (aref *history*
+                  (history-index (if (eq (monsoon:pos-side-to-move pos)
+                                         :white)
+                                     0
+                                     1)
+                                  from
+                                  to))
+            (* depth depth)))))
+
+(defun order-moves (pos moves &optional (tt-move 0) (ply 0))
   "MOVES ordered best-first for the search: the transposition move when
 it is among them, then captures and promotions by MVV-LVA, then quiet
-moves. The sort is stable, so equally scored moves keep their
-generation order and node counts stay deterministic."
+moves by killer and history bonuses for PLY. The sort is stable, so
+equally scored moves keep their generation order and node counts stay
+deterministic."
   (declare (type monsoon:position pos)
            (type list moves)
            (type monsoon:move tt-move)
+           (type fixnum ply)
            (values list))
-  (mapcar #'cdr
-          (stable-sort (mapcar (lambda (move)
-                                 (cons (if (eql move tt-move)
-                                           most-positive-fixnum
-                                           (move-order-score pos move))
-                                       move))
-                               moves)
-                       #'> :key #'car)))
+  (let ((side (if (eq (monsoon:pos-side-to-move pos) :white) 0 1)))
+    (declare (type fixnum side))
+    (mapcar #'cdr
+            (stable-sort (mapcar (lambda (move)
+                                   (let ((score (move-order-score pos move)))
+                                     (declare (type fixnum score))
+                                     (cons (cond ((eql move tt-move)
+                                                  most-positive-fixnum)
+                                                 ((zerop score)
+                                                  (quiet-bonus move side ply))
+                                                 (t score))
+                                           move)))
+                                 moves)
+                         #'> :key #'car))))
 (defun loud-move-p (pos move)
   "True when MOVE is a capture or a promotion, the moves the quiescence
 search considers."
@@ -165,9 +245,9 @@ so depth-zero entries cannot churn it."
 
 (defun negamax (pos depth alpha beta ply)
   "Negamax alpha-beta over POS, consulting the transposition table for
-cutoffs and for a move to try first, trying the remaining moves in
-MVV-LVA order, and extending one ply when the side to move is in
-check.
+cutoffs and a move to try first, extending one ply when the side to
+move is in check, and ordering moves by MVV-LVA with killer and history
+bonuses for quiets.
 
 The score is from the side to move's perspective; ALPHA and BETA are the
 usual bounds. PLY is the distance from the root and ranks mates: being
@@ -212,7 +292,7 @@ zero hands off to the quiescence search."
                                       (1- depth))))
                   (declare (type fixnum best next-depth)
                            (type monsoon:move best-move))
-                  (dolist (move (order-moves pos moves hash-move) best)
+                    (dolist (move (order-moves pos moves hash-move ply) best)
                     (let ((score (- (negamax (monsoon:do-move pos move)
                                              next-depth
                                              (- beta)
@@ -222,9 +302,13 @@ zero hands off to the quiescence search."
                       (when (> score best)
                         (setf best score
                               best-move move))
-                      (when (>= score beta)
-                        (setf flag :lower)
-                        (return))
+                        (when (>= score beta)
+                          (setf flag :lower)
+                          ;; A quiet refutation feeds the killer and
+                          ;; history tables for later nodes.
+                          (unless (capture-victim pos move)
+                            (record-quiet-cutoff pos move ply depth))
+                          (return))
                       (when (> score alpha)
                         (setf alpha score))))
                   (unless (eq flag :lower)
@@ -304,6 +388,7 @@ plist."
           (declare (type monsoon:move best-move)
                    (type fixnum best-score depth-done started))
           (setf *nodes* 0)
+          (clear-quiet-heuristics)
           (block deepening
             (loop for depth from 1 to max-depth
                   do (let ((alpha (- +inf-score+))

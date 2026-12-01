@@ -9,6 +9,10 @@
              #:move-order-score
              #:order-moves
              #:quiescence
+             #:*killers*
+             #:*history*
+             #:clear-quiet-heuristics
+             #:record-quiet-cutoff
            #:score-info
            #:evaluate
            #:evaluate-parts
