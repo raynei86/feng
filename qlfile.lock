@@ -1,0 +1,16 @@
+("quicklisp" .
+ (:class qlot/source/dist:source-dist
+  :initargs (:distribution "https://beta.quicklisp.org/dist/quicklisp.txt" :%version :latest)
+  :version "2026-11-29"))
+("alexandria" .
+ (:class qlot/source/ql:source-ql
+  :initargs (:%version :latest)
+  :version "ql-2026-11-29"))
+("monsoon" .
+ (:class qlot/source/github:source-github
+  :initargs (:repos "raynei86/monsoon" :ref nil :branch nil :tag nil)
+  :version "github-10bcf5ce39e483a8198b9906f98a02645db8b330"))
+("bordeaux-threads" .
+ (:class qlot/source/ql:source-ql
+  :initargs (:%version :latest)
+  :version "ql-2024-10-12"))
